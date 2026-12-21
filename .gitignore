@@ -5,3 +5,4 @@ bootstrap/gen_lex_hash
 src/lexer_hash.h
 test.lyc
 test.lsb
+src/test_lexer
