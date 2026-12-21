@@ -1,0 +1,7 @@
+*.o
+*.lsb
+lyc2lsb
+bootstrap/gen_lex_hash
+src/lexer_hash.h
+test.lyc
+test.lsb
