@@ -6,3 +6,4 @@ src/lexer_hash.h
 test.lyc
 test.lsb
 src/test_lexer
+src/test_lexer
