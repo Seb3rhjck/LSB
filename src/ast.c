@@ -1,6 +1,7 @@
 // ast.c
 // Pool estático de nodos: sin malloc, sin heap.
 #include "ast.h"
+#include "parser.h"
 #include "string_table.h"
 #include <stdio.h>
 #include <string.h>
@@ -58,7 +59,7 @@ static const char *type_name(uint8_t t) {
     }
 }
 
-static const char *variant_name(uint8_t v) {
+static const char *rule_variant_name(uint8_t v) {
     switch (v) {
         case RULE_COLOR:   return "color";
         case RULE_LENGTH:  return "length";
@@ -70,6 +71,25 @@ static const char *variant_name(uint8_t v) {
     }
 }
 
+static const char *expr_op_name(uint8_t op) {
+    switch (op) {
+        case EXPR_LIT:      return "lit";
+        case EXPR_NAME:     return "name";
+        case EXPR_IDX:      return "idx";
+        case EXPR_PROGRESS: return "progress";
+        case EXPR_NEG:      return "neg";
+        case EXPR_ADD:      return "add";
+        case EXPR_SUB:      return "sub";
+        case EXPR_MUL:      return "mul";
+        case EXPR_DIV:      return "div";
+        case EXPR_SIN:      return "sin";
+        case EXPR_COS:      return "cos";
+        case EXPR_SQRT:     return "sqrt";
+        case EXPR_POW:      return "pow";
+        default:            return "?";
+    }
+}
+
 void ast_print(const Node *node, int indent) {
     for (; node; node = node->next) {
         for (int i = 0; i < indent; i++) printf("  ");
@@ -78,8 +98,13 @@ void ast_print(const Node *node, int indent) {
         const char *name = strtab_get(node->name_id);
         if (name) printf(" \"%s\"", name);
 
-        if (node->variant) printf(" [%s]", variant_name(node->variant));
-        if (node->value)   printf(" = %u", node->value & 0xFFFFFF);
+        if (node->type == AST_EXPR) {
+            printf(" <%s>", expr_op_name(node->variant));
+        } else if (node->variant && node->type == AST_RULE) {
+            printf(" [%s]", rule_variant_name(node->variant));
+        }
+
+        if (node->value) printf(" = %u", node->value & 0xFFFFFF);
         printf("\n");
 
         if (node->child) ast_print(node->child, indent + 1);
