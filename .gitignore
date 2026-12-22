@@ -7,3 +7,4 @@ test.lyc
 test.lsb
 src/test_lexer
 src/test_lexer
+src/test_parser
