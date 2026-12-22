@@ -16,3 +16,4 @@ src/lyc2lsb
 demo/*.lsb
 src/lyc2lsb
 demo/*.lsb
+!tests/golden/*.lsb
