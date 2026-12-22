@@ -1,11 +1,17 @@
 #!/bin/sh
-# Compila los tres mandalas y verifica que los .lsb son idénticos byte a byte.
+# 1. Los tres idiomas deben producir el mismo .lsb (paridad).
+# 2. Ese .lsb debe coincidir con la referencia versionada (regresión).
 set -e
-cd "$(dirname "$0")/../demo"
-BIN=../src/lyc2lsb
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$ROOT/src/lyc2lsb"
+DEMO="$ROOT/demo"
+GOLD="$ROOT/tests/golden/mandala.lsb"
+
 for lang in es en zh; do
-  $BIN mandala.$lang.lyc mandala.$lang.lsb
+  "$BIN" "$DEMO/mandala.$lang.lyc" "$DEMO/mandala.$lang.lsb"
 done
-cmp mandala.es.lsb mandala.en.lsb && echo "PARIDAD es = en"
-cmp mandala.es.lsb mandala.zh.lsb && echo "PARIDAD es = zh"
-echo "PARIDAD OK"
+
+cmp "$DEMO/mandala.es.lsb" "$DEMO/mandala.en.lsb" && echo "PARIDAD es = en"
+cmp "$DEMO/mandala.es.lsb" "$DEMO/mandala.zh.lsb" && echo "PARIDAD es = zh"
+cmp "$DEMO/mandala.es.lsb" "$GOLD"               && echo "REGRESIÓN contra golden OK"
+echo "PARIDAD Y REGRESIÓN OK"
