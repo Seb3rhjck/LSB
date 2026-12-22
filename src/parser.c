@@ -98,7 +98,8 @@ static int hexval(char c) {
     return -1;
 }
 
-// Devuelve 0xRRGGBB. #RGB se expande a #RRGGBB. El lexer ya validó los dígitos.
+// Color según R4: uint24 RGB, bytes en orden R, G, B con little-endian.
+// Valor = R | (G << 8) | (B << 16). #RGB se expande a #RRGGBB.
 static uint32_t color_value(const Token *t) {
     uint32_t r, g, b;
     if (t->len == 4) {
@@ -110,7 +111,7 @@ static uint32_t color_value(const Token *t) {
         g = (uint32_t)(hexval(t->start[3]) * 16 + hexval(t->start[4]));
         b = (uint32_t)(hexval(t->start[5]) * 16 + hexval(t->start[6]));
     }
-    return (r << 16) | (g << 8) | b;
+    return r | (g << 8) | (b << 16);
 }
 
 // ---------- creación de nodos ----------

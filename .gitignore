@@ -10,3 +10,4 @@ src/test_lexer
 src/test_parser
 src/test_unroll
 src/test_unroll
+src/test_unroll_san
