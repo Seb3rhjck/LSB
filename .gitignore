@@ -11,3 +11,4 @@ src/test_parser
 src/test_unroll
 src/test_unroll
 src/test_unroll_san
+tests/test_all
