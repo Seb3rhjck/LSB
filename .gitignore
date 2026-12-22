@@ -12,3 +12,5 @@ src/test_unroll
 src/test_unroll
 src/test_unroll_san
 tests/test_all
+src/lyc2lsb
+demo/*.lsb

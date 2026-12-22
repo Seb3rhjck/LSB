@@ -1,0 +1,6 @@
+layer root {
+  rule color: #FF0000;
+  loop 3 {
+    layer item { rule rotate: cal(120 * idx()); }
+  }
+}

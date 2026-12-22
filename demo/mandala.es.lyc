@@ -1,0 +1,6 @@
+capa root {
+  regla color: #FF0000;
+  bucle 3 {
+    capa item { regla rotate: cal(120 * idx()); }
+  }
+}
