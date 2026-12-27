@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LSB · Patrón recursivo (REV6, nodo REC)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: #111; color: #eee; }
+  canvas { image-rendering: pixelated; width: min(92vw, 512px); height: auto; border: 1px solid #333; touch-action: none; cursor: grab; }
+  .row { margin: 8px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button, select { background: #222; color: #eee; border: 1px solid #444; padding: 6px 10px; }
+  #stats { font-family: monospace; font-size: 13px; white-space: pre; }
+  #err { color: #f88; min-height: 1.2em; }
+  footer { font-size: 12px; color: #999; margin-top: 16px; }
+</style>
+</head>
+<body>
+<h3>Patrón recursivo (REV6, nodo REC)</h3>
+<div class="row">
+  <select id="sample"></select>
+  <input type="file" id="file" accept=".bin,.lsb">
+</div>
+<canvas id="cv" width="256" height="256"></canvas>
+<div class="row">
+  <button id="zin">Acercar</button>
+  <button id="zout">Alejar</button>
+  <button id="reset">Restablecer vista</button>
+  <label><input type="checkbox" id="cull" checked> recorte exacto</label>
+</div>
+<div id="err"></div>
+<div id="stats"></div>
+<p style="font-size:13px;color:#bbb">Arrastra sobre la imagen para desplazar la vista.</p>
+<footer>
+Desarrollado con Layer Styles Base (LSB)<br>
+Registro: LSB-RE-20261227-0006-AST-SPEC (REV6)<br>
+Copyright (c) 2023-2026 Sebastian Ordoñez (Balthier)<br>
+Licenciado bajo LSB-PRIVATE-1.0
+</footer>
+<script>
+const ONE = 65536;
+const MSG = {
+  1: 'Cabecera inválida: el archivo no es LSB versión 1.',
+  2: 'Archivo truncado.',
+  3: 'Zoom fuera de rango.',
+  4: 'El archivo no contiene un nodo REC. Este lector solo renderiza patrones REC (REV6).',
+  5: 'Parámetros REC fuera de rango.',
+  6: 'Presupuesto de dibujo excedido (65536 hojas por cuadro).',
+  7: 'Desbordamiento de pila.'
+};
+const SAMPLES = [
+  ['Fractal d=6, f=3, s=120 (729 hojas)', 'samples/f6-3-120.bin'],
+  ['Fractal d=8, f=3, s=120 (6561 hojas)', 'samples/f8-3-120.bin'],
+  ['Fractal d=5, f=5, s=72 (3125 hojas)', 'samples/f5-5-72.bin']
+];
+
+let wasm = null, data = null, zoom = 1, cx = 0, cy = 0, drag = null;
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const out = ctx.createImageData(256, 256);
+const $ = id => document.getElementById(id);
+
+function setErr(msg) { $('err').textContent = msg; }
+
+function render() {
+  if (!wasm || !data) return;
+  new Uint8Array(wasm.memory.buffer, wasm.input_ptr(), data.length).set(data);
+  const t0 = performance.now();
+  const err = wasm.render(data.length, zoom, cx, cy, $('cull').checked ? 1 : 0);
+  const ms = performance.now() - t0;
+  const st = new Uint32Array(wasm.memory.buffer, wasm.stats_ptr(), 6);
+  const src = new Uint8Array(wasm.memory.buffer, wasm.img_ptr(), 65536);
+  for (let k = 0; k < 65536; k++) {
+    const v = src[k], o = k * 4;
+    if (v === 0) { out.data[o] = 12; out.data[o + 1] = 12; out.data[o + 2] = 18; }
+    else { out.data[o] = Math.min(255, 60 + v * 40); out.data[o + 1] = Math.min(255, 140 + v * 20); out.data[o + 2] = 255; }
+    out.data[o + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+  setErr(err ? (MSG[st[0]] || ('Error ' + st[0])) : '');
+  $('stats').textContent =
+    `zoom=${zoom}  centro=(${cx}, ${cy})\n` +
+    `dibujos=${st[1]}  recortadas=${st[2]}  píxeles=${st[3]}\n` +
+    `profundidad=${st[4]}  empujes=${st[5]}  render=${ms.toFixed(2)} ms`;
+}
+
+function resetView() { zoom = 1; cx = 0; cy = 0; }
+
+async function loadWasm() {
+  const r = await fetch('lsb.wasm');
+  const { instance } = await WebAssembly.instantiate(await r.arrayBuffer(), {});
+  wasm = instance.exports;
+}
+
+async function loadSample(path) {
+  const r = await fetch(path);
+  data = new Uint8Array(await r.arrayBuffer());
+  resetView();
+  render();
+}
+
+cv.addEventListener('pointerdown', e => {
+  drag = { x: e.clientX, y: e.clientY, cx, cy };
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const s = 256 / cv.getBoundingClientRect().width;
+  const dx = (e.clientX - drag.x) * s, dy = (e.clientY - drag.y) * s;
+  cx = Math.round(drag.cx - dx * ONE / zoom);
+  cy = Math.round(drag.cy - dy * ONE / zoom);
+  render();
+});
+cv.addEventListener('pointerup', () => { drag = null; });
+
+$('zin').onclick = () => { zoom = Math.min(4096, zoom * 2); render(); };
+$('zout').onclick = () => { zoom = Math.max(1, Math.floor(zoom / 2)); render(); };
+$('reset').onclick = () => { resetView(); render(); };
+$('cull').onchange = render;
+
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const buf = new Uint8Array(await f.arrayBuffer());
+  if (buf.length > 8192) { setErr('Archivo mayor que el búfer del lector (8192 bytes).'); return; }
+  data = buf;
+  resetView();
+  render();
+});
+
+(async () => {
+  SAMPLES.forEach(([name, path]) => {
+    const o = document.createElement('option');
+    o.value = path; o.textContent = name;
+    $('sample').appendChild(o);
+  });
+  $('sample').onchange = () => loadSample($('sample').value);
+  await loadWasm();
+  await loadSample(SAMPLES[0][1]);
+})().catch(e => setErr('No se pudo iniciar: ' + e));
+</script>
+</body>
+</html>
