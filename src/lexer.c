@@ -1,6 +1,7 @@
 // lexer.c
-// Tokenizador tri-idioma. Los bytes UTF-8 (>= 0x80) forman parte de identificadores,
-// así que los lexemas en chino son identificadores de varios bytes.
+// Tokenizador tri-idioma. Los bytes UTF-8 (>= 0x80) forman parte de identificadores.
+// Un número puede tener punto decimal (45.5deg) y se tokeniza como una sola unidad;
+// el parser separa número y unidad.
 #include "lexer.h"
 #include "lexer_hash.h"
 #include <ctype.h>
@@ -16,6 +17,10 @@ static CharClass char_class(char c) {
     return CC_SYMBOL;
 }
 
+static int is_digit_char(char c) {
+    return c >= '0' && c <= '9';
+}
+
 void lexer_init(LexerCtx *ctx, const char *src, size_t len) {
     ctx->cursor = src;
     ctx->end    = src + len;
@@ -23,7 +28,6 @@ void lexer_init(LexerCtx *ctx, const char *src, size_t len) {
     ctx->col    = 1;
 }
 
-// Búsqueda binaria sobre LEX_MAP (ordenado por bytes, luego longitud)
 static uint8_t lookup_keyword(const char *start, uint8_t len) {
     int lo = 0, hi = (int)LEX_MAP_SIZE - 1;
     while (lo <= hi) {
@@ -39,7 +43,6 @@ static uint8_t lookup_keyword(const char *start, uint8_t len) {
     return TOKEN_UNKNOWN;
 }
 
-// Longitud de un color #RGB o #RRGGBB; 0 si no lo es
 static size_t color_len(const char *p, const char *end) {
     if (p >= end || *p != '#') return 0;
     const char *q = p + 1;
@@ -60,7 +63,6 @@ Token lexer_next(LexerCtx *ctx) {
 
     const char *start = ctx->cursor;
 
-    // Color #RGB / #RRGGBB
     size_t clen = color_len(start, ctx->end);
     if (clen > 0) {
         t.code  = TOKEN_COLOR;
@@ -71,7 +73,15 @@ Token lexer_next(LexerCtx *ctx) {
         return t;
     }
 
-    // Símbolo de 1 byte
+    if (*start == '%') {
+        t.code  = TOKEN_PERCENT;
+        t.start = start;
+        t.len   = 1;
+        ctx->cursor++;
+        ctx->col++;
+        return t;
+    }
+
     if (char_class(*start) == CC_SYMBOL) {
         t.start = start;
         t.len   = 1;
@@ -81,11 +91,24 @@ Token lexer_next(LexerCtx *ctx) {
         return t;
     }
 
-    // Identificador o palabra clave
-    while (ctx->cursor < ctx->end && char_class(*ctx->cursor) == CC_IDENT) {
-        ctx->cursor++;
-        ctx->col++;
+    // Identificador, palabra clave o número con unidad (ej. 16px, 45.5deg)
+    int numeric = is_digit_char(*start);
+    while (ctx->cursor < ctx->end) {
+        char c = *ctx->cursor;
+        if (char_class(c) == CC_IDENT) {
+            ctx->cursor++;
+            ctx->col++;
+            continue;
+        }
+        if (numeric && c == '.' && ctx->cursor + 1 < ctx->end &&
+            is_digit_char(ctx->cursor[1])) {
+            ctx->cursor++;
+            ctx->col++;
+            continue;
+        }
+        break;
     }
+
     size_t raw = (size_t)(ctx->cursor - start);
     if (raw > LEX_MAX_IDENT) {
         t.code  = TOKEN_ERROR;
@@ -98,6 +121,5 @@ Token lexer_next(LexerCtx *ctx) {
     t.start = start;
     t.len   = len;
     t.code  = lookup_keyword(start, len);
-    if (t.code == TOKEN_UNKNOWN) t.code = TOKEN_UNKNOWN; // identificador de usuario
     return t;
 }

@@ -6,7 +6,7 @@ CFLAGS  = $(CSTD) $(WARN) -O2 -I.
 LIBS    = -lm
 
 TARGET  = lyc2lsb
-SRCS    = main.c lexer.c string_table.c ast.c parser.c unroll.c eval.c emit.c
+SRCS    = main.c lexer.c string_table.c ast.c parser.c unroll.c eval.c emit.c measure.c
 OBJS    = $(SRCS:.c=.o)
 
 .PHONY: all clean test

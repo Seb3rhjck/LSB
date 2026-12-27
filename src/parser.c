@@ -1,12 +1,12 @@
 // parser.c
-// Descenso recursivo: Token[] -> AST.
-// cal(...) se guarda como árbol AST_EXPR bajo la regla. idx() queda simbólico
-// hasta el desenrollado; el cálculo final ocurre en eval.c, en compilación.
+// Descenso recursivo: Token[] -> AST. Sin estado global.
+// Medidas: número con unidad (px, vw, vh, em, rem), deg o %, codificadas según REV3 §6.
 #include "parser.h"
 #include "string_table.h"
+#include "measure.h"
+#include <ctype.h>
 #include <stdio.h>
 
-// Códigos de palabras clave (coinciden con gen_lex_hash.c)
 #define KW_LAYER     0x10
 #define KW_ENDLAYER  0x11
 #define KW_RULE      0x20
@@ -27,8 +27,6 @@ typedef struct {
     uint16_t     pos;
     int          failed;
 } PState;
-
-// ---------- utilidades de tokens ----------
 
 static const Token *peek(const PState *p) {
     return (p->pos < p->count) ? &p->tok[p->pos] : &p->tok[p->count - 1];
@@ -74,7 +72,6 @@ static int is_type_kw(uint8_t c) {
     return c >= KW_TYPE_MIN && c <= KW_TYPE_MAX;
 }
 
-// KW_TYPE_MIN..KW_TYPE_MAX -> RULE_COLOR..RULE_NUMBER (mismo orden)
 static uint8_t type_to_variant(uint8_t c) {
     return (uint8_t)(RULE_COLOR + (c - KW_TYPE_MIN));
 }
@@ -98,8 +95,7 @@ static int hexval(char c) {
     return -1;
 }
 
-// Color según R4: uint24 RGB, bytes en orden R, G, B con little-endian.
-// Valor = R | (G << 8) | (B << 16). #RGB se expande a #RRGGBB.
+// Color según R4: R | (G << 8) | (B << 16). #RGB se expande a #RRGGBB.
 static uint32_t color_value(const Token *t) {
     uint32_t r, g, b;
     if (t->len == 4) {
@@ -112,6 +108,61 @@ static uint32_t color_value(const Token *t) {
         b = (uint32_t)(hexval(t->start[5]) * 16 + hexval(t->start[6]));
     }
     return r | (g << 8) | (b << 16);
+}
+
+// Una medida empieza con dígito y lleva unidad (letra final) o va seguida de '%'
+static int is_measure(const PState *p) {
+    const Token *t = peek(p);
+    if (t->code != TOKEN_UNKNOWN || t->len == 0) return 0;
+    if (t->start[0] < '0' || t->start[0] > '9') return 0;
+    if (isalpha((unsigned char)t->start[t->len - 1])) return 1;
+    return peek_next(p)->code == TOKEN_PERCENT;
+}
+
+static int parse_measure(PState *p, int neg, uint8_t *variant, uint32_t *value) {
+    const Token *t = peek(p);
+    size_t n = 0;
+    while (n < t->len && ((t->start[n] >= '0' && t->start[n] <= '9') || t->start[n] == '.')) n++;
+    size_t ulen = t->len - n;
+
+    int64_t num = 0, scale = 1;
+    if (!measure_parse_decimal(t->start, n, &num, &scale)) {
+        fail(p, "número inválido (máximo 9 dígitos y 4 decimales)");
+        return 0;
+    }
+    const char *err = NULL;
+    advance(p);
+
+    if (ulen == 0) {
+        if (peek(p)->code != TOKEN_PERCENT) {
+            fail(p, "unidad esperada tras el número (px, vw, vh, em, rem, deg o %)");
+            return 0;
+        }
+        advance(p);
+        if (!measure_encode_percent(num, scale, neg, value, &err)) {
+            fail(p, err);
+            return 0;
+        }
+        *variant = RULE_PERCENT;
+        return 1;
+    }
+
+    int is_angle = 0, unit = 0, em = 0;
+    if (!measure_unit(t->start + n, ulen, &is_angle, &unit, &em)) {
+        fail(p, "unidad desconocida (px, vw, vh, em, rem, deg o %)");
+        return 0;
+    }
+    if (is_angle) {
+        measure_encode_angle(num, scale, neg, value, &err);
+        *variant = RULE_ANGLE;
+        return 1;
+    }
+    if (!measure_encode_length(num, scale, neg, unit, em, value, &err)) {
+        fail(p, err);
+        return 0;
+    }
+    *variant = RULE_LENGTH;
+    return 1;
 }
 
 // ---------- creación de nodos ----------
@@ -136,12 +187,7 @@ static Node *new_binary(PState *p, ExprOp op, Node *l, Node *r) {
     return n;
 }
 
-// ---------- expresiones ----------
-// expr   := term (('+' | '-') term)*
-// term   := unary (('*' | '/') unary)*
-// unary  := '-' unary | primary
-// primary:= número | '(' expr ')' | idx() | progress()
-//         | sin(expr) | cos(expr) | sqrt(expr) | pow(expr, expr) | nombre
+// ---------- expresiones cal ----------
 
 static Node *parse_expr(PState *p);
 
@@ -262,14 +308,13 @@ static Node *parse_expr(PState *p) {
 }
 
 // ---------- reglas ----------
-// regla [tipo] nombre : (#color | número | cal(expr)) ;
+// regla [tipo] nombre : (#color | medida | número | cal(expr)) ;
 
 static Node *parse_rule(PState *p) {
     advance(p);                                   // 'regla'
     const Token *t = peek(p);
     uint8_t explicit_type = 0;
 
-    // "regla <tipo> <nombre>:" vs "regla <nombre>:" (ej. "regla color: #FF0000")
     if (is_type_kw(t->code) && peek_next(p)->code != ':') {
         explicit_type = type_to_variant(t->code);
         advance(p);
@@ -293,8 +338,14 @@ static Node *parse_rule(PState *p) {
     if (!rule) return NULL;
     rule->name_id = name;
 
+    int neg = 0;
+    if (peek(p)->code == '-') {
+        neg = 1;
+        advance(p);
+    }
     t = peek(p);
-    if (t->code == TOKEN_COLOR) {
+
+    if (!neg && t->code == TOKEN_COLOR) {
         if (explicit_type && explicit_type != RULE_COLOR) {
             fail(p, "el tipo indicado no admite un color");
             return NULL;
@@ -302,7 +353,7 @@ static Node *parse_rule(PState *p) {
         rule->variant = RULE_COLOR;
         rule->value   = color_value(t);
         advance(p);
-    } else if (t->code == KW_CAL) {
+    } else if (!neg && t->code == KW_CAL) {
         advance(p);
         if (!expect(p, '(', "se esperaba '(' después de cal")) return NULL;
         Node *e = parse_expr(p);
@@ -310,6 +361,19 @@ static Node *parse_rule(PState *p) {
         if (!expect(p, ')', "se esperaba ')' al cerrar cal")) return NULL;
         ast_append_child(rule, e);
         rule->variant = explicit_type ? explicit_type : (uint8_t)RULE_NUMBER;
+    } else if (is_measure(p)) {
+        uint8_t var = 0;
+        uint32_t v = 0;
+        if (!parse_measure(p, neg, &var, &v)) return NULL;
+        if (explicit_type && explicit_type != var) {
+            fail(p, "la unidad no coincide con el tipo indicado");
+            return NULL;
+        }
+        rule->variant = var;
+        rule->value   = v;
+    } else if (neg) {
+        fail(p, "se esperaba una medida tras '-'");
+        return NULL;
     } else if (is_digits(t)) {
         uint32_t v = number_value(p, t);
         if (p->failed) return NULL;
@@ -317,7 +381,7 @@ static Node *parse_rule(PState *p) {
         rule->value   = v;
         rule->variant = explicit_type ? explicit_type : (uint8_t)RULE_NUMBER;
     } else {
-        fail(p, "valor de regla esperado (#color, número o cal(...))");
+        fail(p, "valor de regla esperado (#color, medida, número o cal(...))");
         return NULL;
     }
 
@@ -331,7 +395,7 @@ static Node *parse_statement(PState *p);
 static Node *parse_items(PState *p, Node *owner, uint8_t stop);
 
 static Node *parse_layer(PState *p) {
-    advance(p);                                   // 'capa'
+    advance(p);
     const Token *t = peek(p);
     if (!is_name(t)) {
         fail(p, "nombre de capa esperado");
@@ -355,7 +419,7 @@ static Node *parse_layer(PState *p) {
 }
 
 static Node *parse_loop(PState *p) {
-    advance(p);                                   // 'bucle'
+    advance(p);
     const Token *t = peek(p);
     if (!is_digits(t)) {
         fail(p, "número de iteraciones esperado");
@@ -396,7 +460,6 @@ static Node *parse_statement(PState *p) {
     }
 }
 
-// Lee instrucciones hasta 'stop' o EOF y las añade a owner
 static Node *parse_items(PState *p, Node *owner, uint8_t stop) {
     while (!p->failed && peek(p)->code != stop && peek(p)->code != TOKEN_EOF) {
         Node *s = parse_statement(p);

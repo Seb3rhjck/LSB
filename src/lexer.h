@@ -7,6 +7,7 @@
 #define TOKEN_ERROR    0xFE
 #define TOKEN_UNKNOWN  0xFD
 #define TOKEN_COLOR    0xFC
+#define TOKEN_PERCENT  0xFB   // '%' tiene código propio para no chocar con palabras clave
 #define LEX_MAX_IDENT  63
 
 typedef struct {
