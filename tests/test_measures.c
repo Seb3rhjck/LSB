@@ -68,8 +68,8 @@ static void test_examples(void) {
 }
 
 static void test_more(void) {
-    CHECK(expect_value("capa a { regla x: 1rem; }", 0x000010, RULE_LENGTH),
-          "1rem = 16px -> 0x000010");
+    CHECK(expect_value("capa a { regla x: 1rem; }", 0x000100, RULE_LENGTH),
+          "1rem = 16px -> 0x000100 (REV3)");
     CHECK(expect_value("capa a { regla x: 10vw; }", 0x0000A1, RULE_LENGTH),
           "10vw -> (10<<4)|1 = 0x0000A1");
     CHECK(expect_value("capa a { regla x: 3vh; }", 0x000032, RULE_LENGTH),
