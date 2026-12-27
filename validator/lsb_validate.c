@@ -134,8 +134,6 @@ static int check_nodes(uint16_t n, uint16_t nstr) {
             depth--;
             break;
         case KIND_RULE:
-            if (var == VAR_TIME)
-                return fail_at(off, "tipo time no está definido en REV3");
             if (var < VAR_COLOR || var > VAR_NUMBER)
                 return fail_at(off, "variante de regla reservada o desconocida");
             if (name == NAME_NONE) return fail_at(off + 1, "RULE sin nombre");
