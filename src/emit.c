@@ -1,7 +1,8 @@
 // emit.c
-// Escritura del formato .lsb (REV2). Todo en little-endian.
+// Escritura del formato .lsb (REV3). Todo en little-endian.
 //   Encabezado: 'L' 'S' 'B' 0x01 node_count(u16)
 //   Nodos:      type_variant(u8) name_id(u16) value(u24), 6 bytes cada uno
+//               LAYER_END (0x30) se escribe después de cada capa, con name_id 0xFFFF.
 //   Cadenas:    count(u16) offset[count](u16) datos terminados en 0
 // Los name_id son índices locales, numerados por orden de primera aparición.
 #include "emit.h"
@@ -11,9 +12,10 @@
 #define LSB_VERSION      0x01
 #define LOCAL_MAX        256
 #define LOCAL_NONE       0xFFFF
+#define LAYER_END_BYTE   0x30
 
 typedef struct {
-    uint16_t global_id[LOCAL_MAX];   // id en la tabla global
+    uint16_t global_id[LOCAL_MAX];
     uint16_t count;
 } LocalTable;
 
@@ -43,22 +45,23 @@ static int put_u24(FILE *f, uint32_t v) {
     return fwrite(b, 1, 3, f) == 3;
 }
 
-// Tipo y variante en un byte: tipo en los 4 bits altos, variante en los bajos
+// Tipo en los 4 bits altos, variante en los bajos
 static uint8_t type_variant(const Node *n) {
     uint8_t type_hi = (uint8_t)(n->type & 0xF0);
     uint8_t var_lo  = (uint8_t)(n->variant & 0x0F);
     return (uint8_t)(type_hi | var_lo);
 }
 
+// Cuenta nodos emitidos: cada capa suma un LAYER_END adicional
 static int count_nodes(const Node *n, uint32_t *total) {
     for (; n; n = n->next) {
         (*total)++;
         if (!count_nodes(n->child, total)) return 0;
+        if (n->type == AST_LAYER) (*total)++;
     }
     return 1;
 }
 
-// Recorre el árbol en preorden y escribe cada nodo
 static int write_nodes(const Node *n, FILE *out, LocalTable *lt) {
     for (; n; n = n->next) {
         uint16_t local;
@@ -66,10 +69,17 @@ static int write_nodes(const Node *n, FILE *out, LocalTable *lt) {
             fprintf(stderr, "Error en emit: más de %d cadenas distintas\n", LOCAL_MAX);
             return 0;
         }
-        if (!put_u8(out, type_variant(n)))  return 0;
-        if (!put_u16(out, local))           return 0;
+        if (!put_u8(out, type_variant(n)))      return 0;
+        if (!put_u16(out, local))               return 0;
         if (!put_u24(out, n->value & 0xFFFFFF)) return 0;
+
         if (!write_nodes(n->child, out, lt)) return 0;
+
+        if (n->type == AST_LAYER) {
+            if (!put_u8(out, LAYER_END_BYTE))   return 0;
+            if (!put_u16(out, LOCAL_NONE))      return 0;
+            if (!put_u24(out, 0))               return 0;
+        }
     }
     return 1;
 }
@@ -86,7 +96,7 @@ static int write_strings(FILE *out, const LocalTable *lt) {
     }
     for (uint16_t i = 0; i < lt->count; i++) {
         const char *s = strtab_get(lt->global_id[i]);
-        size_t n = strlen(s) + 1;                 // incluye el 0 final
+        size_t n = strlen(s) + 1;
         if (fwrite(s, 1, n, out) != n) return 0;
     }
     return 1;
@@ -102,13 +112,10 @@ int emit_write(const Node *root, FILE *out) {
         return 0;
     }
 
-    // Encabezado: magia, versión, número de nodos
-    if (fwrite("LSB", 1, 3, out) != 3) return 0;
-    if (!put_u8(out, LSB_VERSION))   return 0;
-    if (!put_u16(out, (uint16_t)total)) return 0;
+    if (fwrite("LSB", 1, 3, out) != 3)            return 0;
+    if (!put_u8(out, LSB_VERSION))                 return 0;
+    if (!put_u16(out, (uint16_t)total))            return 0;
 
-    // Nodos y tabla de cadenas locales. La tabla se construye mientras se escriben los nodos,
-    // así que se escriben primero en memoria temporal para poder anteponer el encabezado.
     LocalTable lt;
     memset(&lt, 0, sizeof lt);
     FILE *body = tmpfile();
