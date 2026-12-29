@@ -48,13 +48,15 @@ const MSG = {
   7: 'Desbordamiento de pila.'
 };
 const SAMPLES = [
-  ['Fractal d=6, f=3, s=120, escala 1/2 (cuadros de 4 px)', 'samples/f6-3-120-s12.bin'],
+  ['Fractal d=6, f=3, s=120, escala 1/2 (zoom 1 a 4)', 'samples/f6-3-120-s12.bin'],
   ['Fractal d=6, f=3, s=120 (729 hojas)', 'samples/f6-3-120.bin'],
   ['Fractal d=8, f=3, s=120 (6561 hojas)', 'samples/f8-3-120.bin'],
   ['Fractal d=5, f=5, s=72 (3125 hojas)', 'samples/f5-5-72.bin']
 ];
 
-let wasm = null, data = null, zoom = 1, cx = 0, cy = 0, drag = null;
+let wasm = null, data = null, zoom = 1, cx = 0, cy = 0, drag = null, samplePath = '';
+const MAXZOOM = { 'samples/f6-3-120-s12.bin': 4 };
+function maxZoom() { return MAXZOOM[samplePath] || 4096; }
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const out = ctx.createImageData(256, 256);
@@ -93,6 +95,7 @@ async function loadWasm() {
 }
 
 async function loadSample(path) {
+  samplePath = path;
   const r = await fetch(path);
   data = new Uint8Array(await r.arrayBuffer());
   resetView();
@@ -113,7 +116,7 @@ cv.addEventListener('pointermove', e => {
 });
 cv.addEventListener('pointerup', () => { drag = null; });
 
-$('zin').onclick = () => { zoom = Math.min(4096, zoom * 2); render(); };
+$('zin').onclick = () => { zoom = Math.min(maxZoom(), zoom * 2); render(); };
 $('zout').onclick = () => { zoom = Math.max(1, Math.floor(zoom / 2)); render(); };
 $('reset').onclick = () => { resetView(); render(); };
 $('cull').onchange = render;
@@ -124,6 +127,7 @@ $('file').addEventListener('change', async e => {
   const buf = new Uint8Array(await f.arrayBuffer());
   if (buf.length > 8192) { setErr('Archivo mayor que el búfer del lector (8192 bytes).'); return; }
   data = buf;
+  samplePath = '';
   resetView();
   render();
 });
